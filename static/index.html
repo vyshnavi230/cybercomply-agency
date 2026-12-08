@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CyberComply Command Center</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+
+<section id="login" class="login hidden">
+  <form id="loginForm" class="login-card" autocomplete="on">
+    <h1>CyberComply</h1>
+    <p class="muted">Boss Command Center. Sign in to manage your AI compliance team.</p>
+    <label>Username<input id="lu" name="username" autocomplete="username" required></label>
+    <label>Password<input id="lp" name="password" type="password" autocomplete="current-password" required></label>
+    <p id="loginErr" class="error" role="alert"></p>
+    <button class="btn primary" type="submit">Sign in</button>
+  </form>
+</section>
+
+<div id="app" class="app hidden">
+  <aside class="side">
+    <div class="brand">CyberComply</div>
+    <nav id="nav">
+      <button data-view="team" class="active">Employees</button>
+      <button data-view="assign">Assign task</button>
+      <button data-view="board">Task board</button>
+      <button data-view="reports">Reports</button>
+      <button data-view="chat">Chat</button>
+    </nav>
+    <div class="side-foot">
+      <div id="who" class="muted"></div>
+      <button id="logout" class="btn small">Sign out</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <div id="counters" class="counters"></div>
+      <div id="sheetState" class="pill"></div>
+    </header>
+    <section id="view"></section>
+  </main>
+</div>
+
+<aside id="drawer" class="drawer hidden" aria-label="Task details">
+  <button id="drawerClose" class="btn small close">Close</button>
+  <div id="drawerBody"></div>
+</aside>
+<div id="toast" class="toast hidden" role="status"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

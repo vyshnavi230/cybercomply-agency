@@ -1,0 +1,293 @@
+/* CyberComply Boss Command Center: talks only to the live /api backend. No hard-coded data. */
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = s => s ? new Date(s).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : '–';
+const STATUSES = ['Queued', 'In Progress', 'Blocked', 'Completed'];
+const PRIORITIES = ['Low', 'Medium', 'High', 'Critical'];
+const QUESTIONS = [
+  'How many tasks are currently running?',
+  'What is the status of the audit team? How many findings were logged today? Give me the details.',
+  'Which tasks are blocked, and why?',
+  'Which employee completed the most tasks this week?',
+  'Assign a new task to the Policy Writer: write 3 short security policies for our new service, due tomorrow.'
+];
+const state = {me: null, view: 'team', filters: {}, period: 'today', thread: 'pm', timer: null, drawerTimer: null};
+let AGENTS = [];
+const charts = {};
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    method: opts.method || 'GET', credentials: 'same-origin',
+    headers: opts.body ? {'Content-Type': 'application/json'} : {},
+    body: opts.body ? JSON.stringify(opts.body) : undefined
+  });
+  let data = {};
+  try { data = await res.json(); } catch (_) {}
+  if (res.status === 401 && path !== '/api/login' && path !== '/api/me') showLogin();
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+const can = p => state.me && state.me.permissions.includes(p);
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.add('hidden'), 3500);
+}
+function md(text) {
+  let h = esc(text || '');
+  h = h.replace(/^### (.*)$/gm, '<h3>$1</h3>').replace(/^## (.*)$/gm, '<h2>$1</h2>').replace(/^# (.*)$/gm, '<h1>$1</h1>')
+       .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  return h.replace(/(?:^|\n)((?:[-*] .*(?:\n|$))+)/g, (m, block) =>
+    '\n<ul>' + block.trim().split('\n').map(l => '<li>' + l.replace(/^[-*] /, '') + '</li>').join('') + '</ul>');
+}
+function live(fn, ms) {
+  clearInterval(state.timer);
+  const run = () => Promise.resolve().then(fn).catch(() => {});
+  run(); state.timer = setInterval(run, ms);
+}
+const pill = s => `<span class="status s-${esc(s)}">${esc(s)}</span>`;
+
+/* ---------------- auth ---------------- */
+function showLogin() {
+  clearInterval(state.timer); clearInterval(state.topTimer);
+  $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); $('#drawer').classList.add('hidden');
+}
+$('#loginForm').onsubmit = async e => {
+  e.preventDefault(); $('#loginErr').textContent = '';
+  try {
+    state.me = await api('/api/login', {method: 'POST', body: {username: $('#lu').value.trim(), password: $('#lp').value}});
+    $('#lp').value = ''; startApp();
+  } catch (err) { $('#loginErr').textContent = err.message; }
+};
+$('#logout').onclick = async () => { await api('/api/logout', {method: 'POST', body: {}}).catch(() => {}); state.me = null; showLogin(); };
+
+async function startApp() {
+  $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
+  $('#who').innerHTML = `${esc(state.me.display)}<br><span class="muted">${esc(state.me.role)} access</span>`;
+  AGENTS = (await api('/api/agents')).agents;
+  go(state.view);
+  refreshTop(); clearInterval(state.topTimer); state.topTimer = setInterval(refreshTop, 6000);
+  openFromHash();
+}
+async function refreshTop() {
+  try {
+    const [a, s] = await Promise.all([api('/api/agents'), api('/api/sheet/status')]);
+    const c = a.counts;
+    $('#counters').innerHTML = [['In Progress', c['In Progress']], ['Queued', c.Queued], ['Blocked', c.Blocked], ['Completed', c.Completed]]
+      .map(([k, v]) => `<div class="count"><b>${v}</b>${k}</div>`).join('');
+    const el = $('#sheetState');
+    if (!s.configured) { el.className = 'pill warn'; el.textContent = 'Google Sheet: not connected'; }
+    else if (s.last_error) { el.className = 'pill bad'; el.textContent = 'Google Sheet: error, retrying'; el.title = s.last_error; }
+    else { el.className = 'pill ok'; el.textContent = s.pending ? `Google Sheet: syncing (${s.pending})` : 'Google Sheet: in sync'; }
+  } catch (_) {}
+}
+
+/* ---------------- navigation ---------------- */
+$('#nav').onclick = e => { const b = e.target.closest('button[data-view]'); if (b) go(b.dataset.view); };
+function go(view) {
+  state.view = view; clearInterval(state.timer);
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+  ({team: viewTeam, assign: viewAssign, board: viewBoard, reports: viewReports, chat: viewChat})[view]();
+}
+$('#view').addEventListener('click', e => {
+  const t = e.target.closest('[data-task]'); if (t) { e.preventDefault(); e.stopPropagation(); return openTask(t.dataset.task); }
+  const c = e.target.closest('[data-chat]'); if (c) { state.thread = c.dataset.chat; go('chat'); }
+});
+
+/* ---------------- E. employees ---------------- */
+function viewTeam() {
+  $('#view').innerHTML = `<div class="two"><div><h2>Employees</h2><div id="cards" class="grid cards"></div></div>
+    <div class="card"><h3>Live activity</h3><div id="feed" class="feed"></div></div></div>`;
+  live(async () => {
+    const [a, e] = await Promise.all([api('/api/agents'), api('/api/events')]);
+    AGENTS = a.agents;
+    $('#cards').innerHTML = a.agents.map(o => `<div class="card agent clickable" data-chat="${esc(o.id)}">
+      <div class="row between"><h3>${esc(o.name)}</h3><span class="status ${o.status}">${o.status}</span></div>
+      <div class="role">${esc(o.title)}</div>
+      <div class="kv"><span>Current task</span><span>${o.current_task ? `<a href="#task=${esc(o.current_task.id)}" data-task="${esc(o.current_task.id)}">${esc(o.current_task.id)}</a> ${esc(o.current_task.title)}` : 'None'}</span>
+      <span>Queued</span><span>${o.queued}</span><span>Blocked</span><span>${o.blocked}</span>
+      <span>Output today</span><span>${o.output_today} task${o.output_today === 1 ? '' : 's'}${o.findings_today ? `, ${o.findings_today} finding${o.findings_today === 1 ? '' : 's'}` : ''}</span></div></div>`).join('');
+    $('#feed').innerHTML = e.events.length ? e.events.map(ev => `<div><time>${esc(fmt(ev.ts))}</time>${esc(ev.message)}</div>`).join('')
+      : '<div class="empty">No activity yet. Assign a task to get started.</div>';
+  }, 5000);
+}
+
+/* ---------------- A. assign ---------------- */
+function viewAssign() {
+  if (!can('assign')) { $('#view').innerHTML = '<div class="card"><h2>Assign task</h2><p class="muted">Your account is read-only, so it cannot assign tasks.</p></div>'; return; }
+  $('#view').innerHTML = `<div class="two"><form id="taskForm" class="card"><h2>Assign a task</h2>
+    <label>Title<input name="title" maxlength="140" required></label>
+    <label>Description (paste any evidence the employee needs: user lists, configs, vendor details)<textarea name="description" required></textarea></label>
+    <div class="filters"><label>Assign to<select name="agent">${AGENTS.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>
+    <label>Priority<select name="priority">${PRIORITIES.map(p => `<option ${p === 'Medium' ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
+    <label>Deadline<input type="date" name="deadline"></label></div>
+    <p id="formErr" class="error"></p><button class="btn primary" type="submit">Assign task</button></form>
+    <div class="card"><h3>Latest tasks</h3><div id="latest"></div></div></div>`;
+  $('#taskForm').onsubmit = async e => {
+    e.preventDefault(); const f = new FormData(e.target); $('#formErr').textContent = '';
+    try {
+      const t = await api('/api/tasks', {method: 'POST', body: Object.fromEntries(f)});
+      toast(`${t.id} assigned to ${t.agent_name}. It is Queued and logged in the ledger.`); e.target.reset(); refreshTop(); loadLatest();
+    } catch (err) { $('#formErr').textContent = err.message; }
+  };
+  const loadLatest = async () => {
+    const d = await api('/api/tasks');
+    $('#latest').innerHTML = d.tasks.slice(0, 10).map(t => `<div class="task" data-task="${esc(t.id)}"><div class="row between"><b>${esc(t.id)}</b>${pill(t.status)}</div>
+      ${esc(t.title)}<div class="meta">${esc(t.agent_name)}</div></div>`).join('') || '<div class="empty">No tasks yet.</div>';
+  };
+  live(loadLatest, 5000);
+}
+
+/* ---------------- B. board ---------------- */
+function viewBoard() {
+  const f = state.filters;
+  $('#view').innerHTML = `<h2>Task board</h2><div class="filters">
+    <label>Employee<select id="fAgent"><option value="">All</option>${AGENTS.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>
+    <label>Status<select id="fStatus"><option value="">All</option>${STATUSES.map(s => `<option>${s}</option>`).join('')}</select></label>
+    <label>Priority<select id="fPriority"><option value="">All</option>${PRIORITIES.map(s => `<option>${s}</option>`).join('')}</select></label>
+    <label>Created on<input type="date" id="fDate"></label><label>Search<input id="fQ" placeholder="title, text or ID"></label></div>
+    <div id="board" class="board"></div>`;
+  const map = {fAgent: 'agent', fStatus: 'status', fPriority: 'priority', fDate: 'date', fQ: 'q'};
+  for (const [id, key] of Object.entries(map)) {
+    const el = $('#' + id); el.value = f[key] || '';
+    el.addEventListener(id === 'fQ' ? 'input' : 'change', () => { f[key] = el.value; load(); });
+  }
+  const load = async () => {
+    const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
+    const d = await api('/api/tasks' + (qs ? '?' + qs : ''));
+    $('#board').innerHTML = STATUSES.map(s => {
+      const ts = d.tasks.filter(t => t.status === s);
+      return `<div class="col"><h3>${s}<span class="muted">${ts.length}</span></h3>${ts.map(t => `<div class="task" data-task="${esc(t.id)}">
+        <div class="row between"><b>${esc(t.id)}</b><span class="pr-${esc(t.priority)}">${esc(t.priority)}</span></div>${esc(t.title)}
+        <div class="meta">${esc(t.agent_name)}${t.deadline ? ' · due ' + esc(t.deadline) : ''}</div>
+        ${t.blocked_reason ? `<div class="meta sev-CRITICAL">${esc(t.blocked_reason)}</div>` : ''}</div>`).join('') || '<div class="empty">Nothing here</div>'}</div>`;
+    }).join('');
+  };
+  live(load, 5000);
+}
+
+/* ---------------- task drawer ---------------- */
+async function openTask(id) {
+  history.replaceState(null, '', '#task=' + id);
+  $('#drawer').classList.remove('hidden');
+  const render = async () => {
+    const d = await api('/api/tasks/' + encodeURIComponent(id)); const t = d.task;
+    $('#drawerBody').innerHTML = `<h2>${esc(t.id)} ${pill(t.status)}</h2><h3>${esc(t.title)}</h3>
+      <div class="kv"><span>Employee</span><span>${esc(t.agent_name)}</span><span>Assigned by</span><span>${esc(t.assigned_by)}</span>
+      <span>Priority</span><span>${esc(t.priority)}</span><span>Deadline</span><span>${esc(t.deadline || 'None')}</span>
+      <span>Created</span><span>${esc(fmt(t.created_at))}</span><span>Started</span><span>${esc(fmt(t.started_at))}</span>
+      <span>Completed</span><span>${esc(fmt(t.completed_at))}</span><span>Turnaround</span><span>${t.turnaround_min != null ? t.turnaround_min + ' min' : '–'}</span>
+      ${d.parent ? `<span>Created from</span><span><a href="#task=${esc(d.parent.id)}" data-task="${esc(d.parent.id)}">${esc(d.parent.id)}</a></span>` : ''}</div>
+      ${t.blocked_reason ? `<p class="card sev-CRITICAL"><b>Blocked:</b> ${esc(t.blocked_reason)}</p>` : ''}
+      ${t.status === 'Blocked' && can('manage') ? `<div class="card"><label>Add the missing information<textarea id="rqNote"></textarea></label>
+        <button class="btn primary" id="rqBtn">Re-queue task</button></div>` : ''}
+      <h3 style="margin-top:1rem">Description</h3><div class="out md">${esc(t.description)}</div>
+      <h3 style="margin-top:1rem">Output</h3><div class="out md">${t.output ? md(t.output) : '<span class="muted">No output yet.</span>'}</div>
+      ${d.findings.length ? `<h3 style="margin-top:1rem">Findings</h3>${d.findings.map(f => `<div class="card" style="margin-bottom:.5rem"><b class="sev-${esc(f.severity)}">${esc(f.severity)}</b> ${esc(f.control)} <span class="muted">${esc(f.id)} · QA ${esc(f.qa_status)}</span>
+        <div>${esc(f.description)}</div><div class="muted">Fix: ${esc(f.recommendation)}</div></div>`).join('')}` : ''}
+      ${d.children.length ? `<h3 style="margin-top:1rem">Follow-up tasks</h3>${d.children.map(c => `<div class="task" data-task="${esc(c.id)}"><b>${esc(c.id)}</b> ${pill(c.status)} ${esc(c.agent_name)}: ${esc(c.title)}</div>`).join('')}` : ''}`;
+    const rq = $('#rqBtn');
+    if (rq) rq.onclick = async () => { try { await api(`/api/tasks/${id}/requeue`, {method: 'POST', body: {note: $('#rqNote').value}}); toast(id + ' re-queued'); render(); refreshTop(); } catch (e) { toast(e.message); } };
+    return t.status;
+  };
+  clearInterval(state.drawerTimer);
+  try {
+    let st = await render();
+    state.drawerTimer = setInterval(async () => { try { st = await render(); } catch (_) {} }, 4000);
+  } catch (e) { $('#drawerBody').innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+}
+$('#drawer').addEventListener('click', e => { const t = e.target.closest('[data-task]'); if (t) { e.preventDefault(); openTask(t.dataset.task); } });
+$('#drawerClose').onclick = () => { $('#drawer').classList.add('hidden'); clearInterval(state.drawerTimer); history.replaceState(null, '', location.pathname); };
+function openFromHash() { const m = location.hash.match(/^#task=(T-\d+)$/); if (m && state.me) openTask(m[1]); }
+window.addEventListener('hashchange', openFromHash);
+
+/* ---------------- C. reports ---------------- */
+function chart(id, type, labels, datasets) {
+  const el = document.getElementById(id); if (!el) return;
+  if (typeof Chart === 'undefined') { el.parentElement.innerHTML = '<div class="empty">Charts need internet access to load Chart.js.</div>'; return; }
+  if (charts[id] && charts[id].canvas !== el) { charts[id].destroy(); delete charts[id]; }
+  if (charts[id]) { charts[id].data.labels = labels; charts[id].data.datasets = datasets; charts[id].update('none'); return; }
+  const axis = {ticks: {color: '#8b98a8', precision: 0}, grid: {color: '#1c2733'}};
+  charts[id] = new Chart(el, {type, data: {labels, datasets}, options: {responsive: true, maintainAspectRatio: false,
+    plugins: {legend: {labels: {color: '#8b98a8'}}}, scales: type === 'doughnut' ? {} : {x: axis, y: {...axis, beginAtZero: true}}}});
+}
+function viewReports() {
+  const p = state.period;
+  $('#view').innerHTML = `<div class="row between"><h2>Reports</h2><div class="row no-print">
+    <button class="btn small ${p === 'today' ? 'primary' : ''}" data-p="today">Daily</button><button class="btn small ${p === 'week' ? 'primary' : ''}" data-p="week">Weekly</button>
+    ${can('export') ? `<a class="btn small" href="/api/export/tasks.csv">Tasks CSV</a><a class="btn small" href="/api/export/findings.csv">Findings CSV</a><a class="btn small" href="/api/export/agents.csv?period=${p}">Employees CSV</a>` : ''}
+    <button class="btn small" onclick="window.print()">Print / save as PDF</button></div></div>
+    <div id="stats" class="stats" style="margin:1rem 0"></div>
+    <div class="charts"><div class="card"><h3>Tasks by status (now)</h3><div class="chart-box"><canvas id="cStatus"></canvas></div></div>
+    <div class="card"><h3>Tasks completed per employee</h3><div class="chart-box"><canvas id="cAgents"></canvas></div></div>
+    <div class="card"><h3>Open findings by severity</h3><div class="chart-box"><canvas id="cSev"></canvas></div></div>
+    <div class="card"><h3>Last 7 days</h3><div class="chart-box"><canvas id="cTrend"></canvas></div></div></div>
+    <div class="card scroll" style="margin-top:1rem"><h3>Employee report</h3><div id="agentTable"></div></div>
+    <div class="card scroll" style="margin-top:1rem"><h3>Findings</h3><div id="findings"></div></div>
+    ${can('manage') ? '<div class="card no-print" style="margin-top:1rem"><h3>Integrations</h3><div id="integ"></div></div>' : ''}`;
+  $('#view').querySelectorAll('[data-p]').forEach(b => b.onclick = () => { state.period = b.dataset.p; viewReports(); });
+  live(async () => {
+    const [r, fd, sh] = await Promise.all([api('/api/reports/agency?period=' + p), api('/api/findings'), api('/api/sheet/status')]);
+    const lbl = p === 'today' ? 'today' : 'this week', ob = r.open_findings_by_severity;
+    $('#stats').innerHTML = [[`Tasks created ${lbl}`, r.tasks_created], [`Tasks completed ${lbl}`, r.tasks_completed],
+      ['Average turnaround', r.avg_turnaround_min != null ? r.avg_turnaround_min + ' min' : '–'], [`Findings ${lbl}`, r.findings_period],
+      ['Open critical findings', ob.CRITICAL], ['Audit readiness', r.readiness + '%']]
+      .map(([k, v]) => `<div class="card"><div class="stat">${esc(v)}</div><div class="label">${esc(k)}</div></div>`).join('');
+    const c = r.current;
+    chart('cStatus', 'doughnut', STATUSES, [{data: STATUSES.map(s => c[s]), backgroundColor: ['#475569', '#38bdf8', '#f87171', '#34d399'], borderWidth: 0}]);
+    chart('cAgents', 'bar', r.agents.map(a => a.name), [{label: 'Completed', data: r.agents.map(a => a.completed), backgroundColor: '#38bdf8'}]);
+    chart('cSev', 'doughnut', ['Critical', 'Medium', 'Low'], [{data: [ob.CRITICAL, ob.MEDIUM, ob.LOW], backgroundColor: ['#f87171', '#fbbf24', '#34d399'], borderWidth: 0}]);
+    chart('cTrend', 'line', r.trend.map(d => d.date.slice(5)), [
+      {label: 'Tasks completed', data: r.trend.map(d => d.completed), borderColor: '#38bdf8', tension: .3},
+      {label: 'Findings', data: r.trend.map(d => d.findings), borderColor: '#fbbf24', tension: .3}]);
+    $('#agentTable').innerHTML = `<table><tr><th>Employee</th><th>Completed</th><th>Pending</th><th>Blocked</th><th>Avg turnaround</th><th>KPIs</th></tr>${r.agents.map(a =>
+      `<tr><td>${esc(a.name)}<div class="muted">${esc(a.title)}</div></td><td>${a.completed}</td><td>${a.pending}</td><td>${a.blocked}</td>
+      <td>${a.avg_turnaround_min != null ? a.avg_turnaround_min + ' min' : '–'}</td><td>${a.kpis.map(k => `${esc(k.label)}: <b>${esc(k.value)}</b>`).join('<br>')}</td></tr>`).join('')}</table>
+      <p class="muted">Frameworks: ${Object.entries(r.framework_distribution).map(([k, v]) => `${esc(k)} ${v}`).join(', ') || 'no findings yet'}</p>`;
+    $('#findings').innerHTML = fd.findings.length ? `<table><tr><th>ID</th><th>Severity</th><th>Control</th><th>Finding</th><th>Employee</th><th>QA</th><th>Status</th></tr>${fd.findings.slice(0, 60).map(f =>
+      `<tr><td><a href="#task=${esc(f.task_id)}" data-task="${esc(f.task_id)}">${esc(f.id)}</a></td><td class="sev-${esc(f.severity)}">${esc(f.severity)}</td><td>${esc(f.control)}</td>
+      <td>${esc(f.description)}<div class="muted">Fix: ${esc(f.recommendation)}</div></td><td>${esc(f.agent_name)}</td><td>${esc(f.qa_status)}</td>
+      <td>${can('manage') ? `<button class="btn small" data-fid="${esc(f.id)}" data-to="${f.status === 'OPEN' ? 'RESOLVED' : 'OPEN'}">${esc(f.status)}</button>` : esc(f.status)}</td></tr>`).join('')}</table>`
+      : '<div class="empty">No findings yet.</div>';
+    const integ = $('#integ');
+    if (integ) integ.innerHTML = `<p>Google Sheet ledger: <b>${sh.configured ? (sh.last_error ? 'error: ' + esc(sh.last_error) : 'connected, ' + sh.pushed + ' rows pushed') : 'not connected (set SHEETS_WEBHOOK_URL)'}</b></p>
+      <div class="row"><button class="btn small" id="syncBtn" ${sh.configured ? '' : 'disabled'}>Sync all to Sheet now</button>
+      <button class="btn small" id="mailBtn" ${sh.configured ? '' : 'disabled'}>Email today's report now</button>
+      <a class="btn small" href="/api/report/daily" target="_blank" rel="noopener">Preview daily email</a></div>`;
+    if ($('#syncBtn')) $('#syncBtn').onclick = async () => { try { await api('/api/sheet/sync', {method: 'POST', body: {}}); toast('Sync queued'); } catch (e) { toast(e.message); } };
+    if ($('#mailBtn')) $('#mailBtn').onclick = async () => { try { const m = await api('/api/report/send', {method: 'POST', body: {}}); toast('Sent: ' + m.subject); } catch (e) { toast(e.message); } };
+  }, 15000);
+  $('#findings').onclick = async e => {
+    const b = e.target.closest('[data-fid]'); if (!b) return;
+    try { await api(`/api/findings/${b.dataset.fid}/status`, {method: 'POST', body: {status: b.dataset.to}}); toast(b.dataset.fid + ' marked ' + b.dataset.to); viewReports(); } catch (err) { toast(err.message); }
+  };
+}
+
+/* ---------------- D. chat ---------------- */
+function viewChat() {
+  const th = state.thread;
+  $('#view').innerHTML = `<div class="chat"><div class="threads">${AGENTS.map(a =>
+    `<button data-th="${esc(a.id)}" class="${a.id === th ? 'active' : ''}">${esc(a.name)}<div class="muted" style="font-size:.76rem">${a.id === 'pm' ? 'Project Manager' : esc(a.title)}</div></button>`).join('')}</div>
+    <div class="chatbox"><div id="msgs" class="msgs"></div>
+    ${th === 'pm' ? `<div class="chips">${QUESTIONS.map((q, i) => `<button class="btn small" data-q="${i}">${esc(q.length > 52 ? q.slice(0, 50) + '…' : q)}</button>`).join('')}</div>` : ''}
+    <form id="chatForm" class="compose"><input id="chatIn" placeholder="Ask ${esc((AGENTS.find(a => a.id === th) || {}).name || '')} about its work…" autocomplete="off" required><button class="btn primary" type="submit">Send</button></form></div></div>`;
+  $('.threads').onclick = e => { const b = e.target.closest('[data-th]'); if (b) { state.thread = b.dataset.th; viewChat(); } };
+  const box = $('#msgs');
+  const add = (role, text) => { const d = document.createElement('div'); d.className = 'msg ' + role; d.innerHTML = role === 'user' ? esc(text) : md(text); box.appendChild(d); box.scrollTop = box.scrollHeight; return d; };
+  api('/api/chat/' + th).then(d => {
+    d.messages.forEach(m => add(m.role, m.content));
+    if (!d.messages.length) add('assistant', th === 'pm' ? 'I answer from the live task ledger. Ask about running or blocked tasks, findings, who is busy, or tell me to assign a task.' : 'Ask me about my current work and recent tasks.');
+  }).catch(e => add('assistant', e.message));
+  const send = async text => {
+    add('user', text); const wait = add('assistant', 'Checking the ledger…'); $('#chatIn').disabled = true;
+    try { const r = await api('/api/chat/' + th, {method: 'POST', body: {message: text}}); wait.innerHTML = md(r.reply); refreshTop(); }
+    catch (e) { wait.textContent = e.message; }
+    $('#chatIn').disabled = false; $('#chatIn').focus(); box.scrollTop = box.scrollHeight;
+  };
+  $('#chatForm').onsubmit = e => { e.preventDefault(); const v = $('#chatIn').value.trim(); if (v) { $('#chatIn').value = ''; send(v); } };
+  document.querySelectorAll('[data-q]').forEach(b => b.onclick = () => send(QUESTIONS[b.dataset.q]));
+}
+
+/* ---------------- boot ---------------- */
+(async () => {
+  try { state.me = await api('/api/me'); startApp(); } catch (_) { showLogin(); }
+})();
