@@ -31,3 +31,5 @@ services:
         sync: false
       - key: REPORT_TOKEN
         sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.0-flash
