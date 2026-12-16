@@ -94,7 +94,7 @@ def _maybe_notify_task(t):
     if prev == status_val:
         return
     _last_task_status[tid] = status_val
-    if status_val not in ("Queued", "Completed", "Blocked"):
+    if status_val not in ("Queued", "In Progress", "Completed", "Blocked"):
         return
 
     agent = agents.agent_name(t["agent_id"])
@@ -241,3 +241,4 @@ def send_email(subject, html, text):
     if not configured():
         raise RuntimeError("SHEETS_WEBHOOK_URL is not configured")
     return _post({"action": "email", "subject": subject, "html": html, "text": text})
+
