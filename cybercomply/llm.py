@@ -138,7 +138,7 @@ def messages(system, msgs, tools=None, max_tokens=2500):
 
     body = {
         "contents": _to_gemini_contents(msgs),
-        "generationConfig": {"maxOutputTokens": max_tokens, "thinkingConfig": {"thinkingBudget": 0}},
+        "generationConfig": {"maxOutputTokens": max_tokens},
     }
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
@@ -211,6 +211,7 @@ def json_complete(system, user, max_tokens=3000):
         return json.loads(raw[start:end + 1])
     except json.JSONDecodeError as e:
         raise LLMError(f"Model returned invalid JSON: {e}")
+
 
 
 
