@@ -36,7 +36,7 @@ def _get_models(key):
     global _CACHED_MODELS
     if _CACHED_MODELS:
         return _CACHED_MODELS
-    preferred = ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    preferred = ["gemini-flash-lite-latest", "gemini-flash-latest"]
     try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models?key={key}"
         with urllib.request.urlopen(url, timeout=15) as r:
@@ -129,7 +129,7 @@ def messages(system, msgs, tools=None, max_tokens=2500):
             config.LLM_BASE_URL + "/v1/messages", data=json.dumps(body).encode(), method="POST",
             headers={"content-type": "application/json", "x-api-key": "test", "anthropic-version": "2023-06-01"}
         )
-        with urllib.request.urlopen(req, timeout=config.LLM_TIMEOUT) as r:
+        with urllib.request.urlopen(req, timeout=12) as r:
             return json.loads(r.read().decode())
 
     key = _api_key()
@@ -138,7 +138,7 @@ def messages(system, msgs, tools=None, max_tokens=2500):
 
     body = {
         "contents": _to_gemini_contents(msgs),
-        "generationConfig": {"maxOutputTokens": max_tokens},
+        "generationConfig": {"maxOutputTokens": max_tokens, "thinkingConfig": {"thinkingBudget": 0}},
     }
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
@@ -153,14 +153,14 @@ def messages(system, msgs, tools=None, max_tokens=2500):
         body["tools"] = [{"functionDeclarations": decls}]
 
     errors = []
-    for model_name in _get_models(key)[:4]:
+    for model_name in _get_models(key)[:2]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={key}"
         req = urllib.request.Request(
             url, data=json.dumps(body).encode("utf-8"), method="POST",
             headers={"content-type": "application/json"}
         )
         try:
-            with urllib.request.urlopen(req, timeout=config.LLM_TIMEOUT) as r:
+            with urllib.request.urlopen(req, timeout=12) as r:
                 data = json.loads(r.read().decode("utf-8"))
             cand = (data.get("candidates") or [{}])[0]
             parts = (cand.get("content") or {}).get("parts") or []
@@ -211,6 +211,7 @@ def json_complete(system, user, max_tokens=3000):
         return json.loads(raw[start:end + 1])
     except json.JSONDecodeError as e:
         raise LLMError(f"Model returned invalid JSON: {e}")
+
 
 
 
