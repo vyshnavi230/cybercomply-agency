@@ -1,7 +1,7 @@
-/* CyberComply Boss Command Center: talks only to the live /api backend. No hard-coded data. */
+﻿/* CyberComply Boss Command Center: talks only to the live /api backend. No hard-coded data. */
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmt = s => s ? new Date(s).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : '–';
+const fmt = s => s ? new Date(s).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : 'â€“';
 const STATUSES = ['Queued', 'In Progress', 'Blocked', 'Completed'];
 const PRIORITIES = ['Low', 'Medium', 'High', 'Critical'];
 const QUESTIONS = [
@@ -10,6 +10,36 @@ const QUESTIONS = [
   'Which tasks are blocked, and why?',
   'Which employee completed the most tasks this week?',
   'Assign a new task to the Policy Writer: write 3 short security policies for our new service, due tomorrow.'
+];
+const PRESET_SCENARIOS = [
+  {
+    label: 'Full SOC 2 & GDPR Multi-Agent Audit (PM Orchestrator)',
+    agent: 'pm',
+    priority: 'High',
+    title: 'Full SOC 2 and GDPR compliance audit for Acme Cloud',
+    description: 'Perform a complete audit and write remediation policies:\n1) AWS S3 bucket acme-prod-backups has public-read ACL and root MFA is disabled;\n2) App config contains AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE and DB_PASSWORD="admin123";\n3) Vendor AnalyticsCo processes EU user emails without a signed GDPR Art. 28 DPA.'
+  },
+  {
+    label: 'Production Secret & API Key Leak Scan (Code Hunter)',
+    agent: 'code',
+    priority: 'Critical',
+    title: 'Scan deployment config for exposed credentials and API keys',
+    description: 'Audit this deployment configuration for hardcoded secrets:\nAWS_ACCESS_KEY_ID="AKIAIOSFODNN7EXAMPLE"\nAWS_SECRET_ACCESS_KEY="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"\nSTRIPE_LIVE_KEY="REDACTED_STRIPE_KEY_EXAMPLE"\nDATABASE_URL="postgres://admin:SuperSecret123@prod-db.internal:5432/users"'
+  },
+  {
+    label: 'Cloud S3 Bucket & Firewall Exposure Audit (Cloud Inspector)',
+    agent: 'cloud',
+    priority: 'High',
+    title: 'Inspect AWS S3 bucket ACLs and security group ingress rules',
+    description: 'Review cloud infrastructure posture:\n- S3 bucket "acme-customer-pii-2026" has public-read ACL enabled and server-side encryption disabled.\n- Security group sg-0912a allows 0.0.0.0/0 inbound on port 22 (SSH) and port 5432 (PostgreSQL).'
+  },
+  {
+    label: 'Third-Party Vendor Privacy & DPA Review (Vendor Evaluator)',
+    agent: 'vendor',
+    priority: 'Medium',
+    title: 'Evaluate vendor AnalyticsCo GDPR Art. 28 and SOC 2 posture',
+    description: 'Vendor AnalyticsCo ingests EU customer email addresses and behavioral telemetry. No signed Data Processing Addendum (DPA) is on file, sub-processor list is missing, and SOC 2 Type II report expired 8 months ago.'
+  }
 ];
 const state = {me: null, view: 'team', filters: {}, period: 'today', thread: 'pm', timer: null, drawerTimer: null};
 let AGENTS = [];
@@ -90,6 +120,7 @@ function go(view) {
 }
 $('#view').addEventListener('click', e => {
   const t = e.target.closest('[data-task]'); if (t) { e.preventDefault(); e.stopPropagation(); return openTask(t.dataset.task); }
+  const r = e.target.closest('[data-retry]'); if (r) { e.preventDefault(); e.stopPropagation(); api(`/api/tasks/${r.dataset.retry}/requeue`, {method: 'POST', body: {note: 'Retried from task board'}}).then(() => { toast(r.dataset.retry + ' re-queued'); refreshTop(); }).catch(err => toast(err.message)); return; }
   const c = e.target.closest('[data-chat]'); if (c) { state.thread = c.dataset.chat; go('chat'); }
 });
 
@@ -115,13 +146,36 @@ function viewTeam() {
 function viewAssign() {
   if (!can('assign')) { $('#view').innerHTML = '<div class="card"><h2>Assign task</h2><p class="muted">Your account is read-only, so it cannot assign tasks.</p></div>'; return; }
   $('#view').innerHTML = `<div class="two"><form id="taskForm" class="card"><h2>Assign a task</h2>
+    <label>Load Demo Scenario (optional)<select id="presetSelect"><option value="">-- Choose a preset audit scenario --</option>${PRESET_SCENARIOS.map((s, idx) => `<option value="${idx}">${esc(s.label)}</option>`).join('')}</select></label>
     <label>Title<input name="title" maxlength="140" required></label>
-    <label>Description (paste any evidence the employee needs: user lists, configs, vendor details)<textarea name="description" required></textarea></label>
+    <label>Description (paste evidence or attach a file below)<textarea name="description" required></textarea></label>
+    <label>Attach Evidence File (.json, .yaml, .env, .tf, .txt, .md, .csv)<input type="file" id="evidenceFile" accept=".json,.yaml,.yml,.env,.tf,.txt,.md,.csv,.log,.xml"></label>
     <div class="filters"><label>Assign to<select name="agent">${AGENTS.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>
     <label>Priority<select name="priority">${PRIORITIES.map(p => `<option ${p === 'Medium' ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
     <label>Deadline<input type="date" name="deadline"></label></div>
     <p id="formErr" class="error"></p><button class="btn primary" type="submit">Assign task</button></form>
     <div class="card"><h3>Latest tasks</h3><div id="latest"></div></div></div>`;
+  $('#presetSelect').onchange = e => {
+    const idx = e.target.value;
+    if (idx === '') return;
+    const s = PRESET_SCENARIOS[Number(idx)];
+    const form = $('#taskForm');
+    form.title.value = s.title;
+    form.description.value = s.description;
+    form.priority.value = s.priority;
+    const opt = [...form.agent.options].find(o => o.value === s.agent || o.value.includes(s.agent));
+    if (opt) form.agent.value = opt.value;
+    toast('Loaded preset: ' + s.title);
+  };
+  $('#evidenceFile').onchange = async e => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const text = await file.text();
+    const snippet = text.slice(0, 12000);
+    const desc = $('#taskForm').description;
+    desc.value = (desc.value ? desc.value.trim() + '\n\n' : '') + `--- Attached File: ${file.name} ---\n${snippet}`;
+    toast(`Attached ${file.name} (${file.size} bytes)`);
+  };
   $('#taskForm').onsubmit = async e => {
     e.preventDefault(); const f = new FormData(e.target); $('#formErr').textContent = '';
     try {
@@ -158,8 +212,8 @@ function viewBoard() {
       const ts = d.tasks.filter(t => t.status === s);
       return `<div class="col"><h3>${s}<span class="muted">${ts.length}</span></h3>${ts.map(t => `<div class="task" data-task="${esc(t.id)}">
         <div class="row between"><b>${esc(t.id)}</b><span class="pr-${esc(t.priority)}">${esc(t.priority)}</span></div>${esc(t.title)}
-        <div class="meta">${esc(t.agent_name)}${t.deadline ? ' · due ' + esc(t.deadline) : ''}</div>
-        ${t.blocked_reason ? `<div class="meta sev-CRITICAL">${esc(t.blocked_reason)}</div>` : ''}</div>`).join('') || '<div class="empty">Nothing here</div>'}</div>`;
+        <div class="meta">${esc(t.agent_name)}${t.deadline ? ' Â· due ' + esc(t.deadline) : ''}</div>
+        ${t.blocked_reason ? `<div class="meta sev-CRITICAL">${esc(t.blocked_reason)}</div>` : ''}${t.status === 'Blocked' && can('manage') ? `<button type="button" class="btn small" style="margin-top:.4rem" data-retry="${esc(t.id)}">Retry task</button>` : ''}</div>`).join('') || '<div class="empty">Nothing here</div>'}</div>`;
     }).join('');
   };
   live(load, 5000);
@@ -175,14 +229,14 @@ async function openTask(id) {
       <div class="kv"><span>Employee</span><span>${esc(t.agent_name)}</span><span>Assigned by</span><span>${esc(t.assigned_by)}</span>
       <span>Priority</span><span>${esc(t.priority)}</span><span>Deadline</span><span>${esc(t.deadline || 'None')}</span>
       <span>Created</span><span>${esc(fmt(t.created_at))}</span><span>Started</span><span>${esc(fmt(t.started_at))}</span>
-      <span>Completed</span><span>${esc(fmt(t.completed_at))}</span><span>Turnaround</span><span>${t.turnaround_min != null ? t.turnaround_min + ' min' : '–'}</span>
+      <span>Completed</span><span>${esc(fmt(t.completed_at))}</span><span>Turnaround</span><span>${t.turnaround_min != null ? t.turnaround_min + ' min' : 'â€“'}</span>
       ${d.parent ? `<span>Created from</span><span><a href="#task=${esc(d.parent.id)}" data-task="${esc(d.parent.id)}">${esc(d.parent.id)}</a></span>` : ''}</div>
       ${t.blocked_reason ? `<p class="card sev-CRITICAL"><b>Blocked:</b> ${esc(t.blocked_reason)}</p>` : ''}
       ${t.status === 'Blocked' && can('manage') ? `<div class="card"><label>Add the missing information<textarea id="rqNote"></textarea></label>
         <button class="btn primary" id="rqBtn">Re-queue task</button></div>` : ''}
       <h3 style="margin-top:1rem">Description</h3><div class="out md">${esc(t.description)}</div>
       <h3 style="margin-top:1rem">Output</h3><div class="out md">${t.output ? md(t.output) : '<span class="muted">No output yet.</span>'}</div>
-      ${d.findings.length ? `<h3 style="margin-top:1rem">Findings</h3>${d.findings.map(f => `<div class="card" style="margin-bottom:.5rem"><b class="sev-${esc(f.severity)}">${esc(f.severity)}</b> ${esc(f.control)} <span class="muted">${esc(f.id)} · QA ${esc(f.qa_status)}</span>
+      ${d.findings.length ? `<h3 style="margin-top:1rem">Findings</h3>${d.findings.map(f => `<div class="card" style="margin-bottom:.5rem"><b class="sev-${esc(f.severity)}">${esc(f.severity)}</b> ${esc(f.control)} <span class="muted">${esc(f.id)} Â· QA ${esc(f.qa_status)}</span>
         <div>${esc(f.description)}</div><div class="muted">Fix: ${esc(f.recommendation)}</div></div>`).join('')}` : ''}
       ${d.children.length ? `<h3 style="margin-top:1rem">Follow-up tasks</h3>${d.children.map(c => `<div class="task" data-task="${esc(c.id)}"><b>${esc(c.id)}</b> ${pill(c.status)} ${esc(c.agent_name)}: ${esc(c.title)}</div>`).join('')}` : ''}`;
     const rq = $('#rqBtn');
@@ -229,7 +283,7 @@ function viewReports() {
     const [r, fd, sh] = await Promise.all([api('/api/reports/agency?period=' + p), api('/api/findings'), api('/api/sheet/status')]);
     const lbl = p === 'today' ? 'today' : 'this week', ob = r.open_findings_by_severity;
     $('#stats').innerHTML = [[`Tasks created ${lbl}`, r.tasks_created], [`Tasks completed ${lbl}`, r.tasks_completed],
-      ['Average turnaround', r.avg_turnaround_min != null ? r.avg_turnaround_min + ' min' : '–'], [`Findings ${lbl}`, r.findings_period],
+      ['Average turnaround', r.avg_turnaround_min != null ? r.avg_turnaround_min + ' min' : 'â€“'], [`Findings ${lbl}`, r.findings_period],
       ['Open critical findings', ob.CRITICAL], ['Audit readiness', r.readiness + '%']]
       .map(([k, v]) => `<div class="card"><div class="stat">${esc(v)}</div><div class="label">${esc(k)}</div></div>`).join('');
     const c = r.current;
@@ -241,7 +295,7 @@ function viewReports() {
       {label: 'Findings', data: r.trend.map(d => d.findings), borderColor: '#fbbf24', tension: .3}]);
     $('#agentTable').innerHTML = `<table><tr><th>Employee</th><th>Completed</th><th>Pending</th><th>Blocked</th><th>Avg turnaround</th><th>KPIs</th></tr>${r.agents.map(a =>
       `<tr><td>${esc(a.name)}<div class="muted">${esc(a.title)}</div></td><td>${a.completed}</td><td>${a.pending}</td><td>${a.blocked}</td>
-      <td>${a.avg_turnaround_min != null ? a.avg_turnaround_min + ' min' : '–'}</td><td>${a.kpis.map(k => `${esc(k.label)}: <b>${esc(k.value)}</b>`).join('<br>')}</td></tr>`).join('')}</table>
+      <td>${a.avg_turnaround_min != null ? a.avg_turnaround_min + ' min' : 'â€“'}</td><td>${a.kpis.map(k => `${esc(k.label)}: <b>${esc(k.value)}</b>`).join('<br>')}</td></tr>`).join('')}</table>
       <p class="muted">Frameworks: ${Object.entries(r.framework_distribution).map(([k, v]) => `${esc(k)} ${v}`).join(', ') || 'no findings yet'}</p>`;
     $('#findings').innerHTML = fd.findings.length ? `<table><tr><th>ID</th><th>Severity</th><th>Control</th><th>Finding</th><th>Employee</th><th>QA</th><th>Status</th></tr>${fd.findings.slice(0, 60).map(f =>
       `<tr><td><a href="#task=${esc(f.task_id)}" data-task="${esc(f.task_id)}">${esc(f.id)}</a></td><td class="sev-${esc(f.severity)}">${esc(f.severity)}</td><td>${esc(f.control)}</td>
@@ -268,8 +322,8 @@ function viewChat() {
   $('#view').innerHTML = `<div class="chat"><div class="threads">${AGENTS.map(a =>
     `<button data-th="${esc(a.id)}" class="${a.id === th ? 'active' : ''}">${esc(a.name)}<div class="muted" style="font-size:.76rem">${a.id === 'pm' ? 'Project Manager' : esc(a.title)}</div></button>`).join('')}</div>
     <div class="chatbox"><div id="msgs" class="msgs"></div>
-    ${th === 'pm' ? `<div class="chips">${QUESTIONS.map((q, i) => `<button class="btn small" data-q="${i}">${esc(q.length > 52 ? q.slice(0, 50) + '…' : q)}</button>`).join('')}</div>` : ''}
-    <form id="chatForm" class="compose"><input id="chatIn" placeholder="Ask ${esc((AGENTS.find(a => a.id === th) || {}).name || '')} about its work…" autocomplete="off" required><button class="btn primary" type="submit">Send</button></form></div></div>`;
+    ${th === 'pm' ? `<div class="chips">${QUESTIONS.map((q, i) => `<button class="btn small" data-q="${i}">${esc(q.length > 52 ? q.slice(0, 50) + 'â€¦' : q)}</button>`).join('')}</div>` : ''}
+    <form id="chatForm" class="compose"><input id="chatIn" placeholder="Ask ${esc((AGENTS.find(a => a.id === th) || {}).name || '')} about its workâ€¦" autocomplete="off" required><button class="btn primary" type="submit">Send</button></form></div></div>`;
   $('.threads').onclick = e => { const b = e.target.closest('[data-th]'); if (b) { state.thread = b.dataset.th; viewChat(); } };
   const box = $('#msgs');
   const add = (role, text) => { const d = document.createElement('div'); d.className = 'msg ' + role; d.innerHTML = role === 'user' ? esc(text) : md(text); box.appendChild(d); box.scrollTop = box.scrollHeight; return d; };
@@ -278,7 +332,7 @@ function viewChat() {
     if (!d.messages.length) add('assistant', th === 'pm' ? 'I answer from the live task ledger. Ask about running or blocked tasks, findings, who is busy, or tell me to assign a task.' : 'Ask me about my current work and recent tasks.');
   }).catch(e => add('assistant', e.message));
   const send = async text => {
-    add('user', text); const wait = add('assistant', 'Checking the ledger…'); $('#chatIn').disabled = true;
+    add('user', text); const wait = add('assistant', 'Checking the ledgerâ€¦'); $('#chatIn').disabled = true;
     try { const r = await api('/api/chat/' + th, {method: 'POST', body: {message: text}}); wait.innerHTML = md(r.reply); refreshTop(); }
     catch (e) { wait.textContent = e.message; }
     $('#chatIn').disabled = false; $('#chatIn').focus(); box.scrollTop = box.scrollHeight;
@@ -291,3 +345,5 @@ function viewChat() {
 (async () => {
   try { state.me = await api('/api/me'); startApp(); } catch (_) { showLogin(); }
 })();
+
+
