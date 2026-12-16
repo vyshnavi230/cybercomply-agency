@@ -36,7 +36,7 @@ def _get_models(key):
     global _CACHED_MODELS
     if _CACHED_MODELS:
         return _CACHED_MODELS
-    preferred = ["gemini-2.0-flash", "gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    preferred = ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
     try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models?key={key}"
         with urllib.request.urlopen(url, timeout=15) as r:
@@ -94,12 +94,15 @@ def _to_gemini_contents(msgs):
                     parts.append({"text": block["text"]})
                 elif btype == "tool_use":
                     id_to_name[block.get("id", "")] = block.get("name", "")
-                    parts.append({
+                    fc_part = {
                         "functionCall": {
                             "name": block.get("name", ""),
                             "args": block.get("input", {})
                         }
-                    })
+                    }
+                    if block.get("thought_signature"):
+                        fc_part["thoughtSignature"] = block["thought_signature"]
+                    parts.append(fc_part)
                 elif btype == "tool_result":
                     fname = id_to_name.get(block.get("tool_use_id", ""), "tool_fn")
                     res_val = block.get("content", "")
@@ -169,12 +172,16 @@ def messages(system, msgs, tools=None, max_tokens=2500):
                 elif "functionCall" in p:
                     fc = p["functionCall"]
                     stop_reason = "tool_use"
-                    out_blocks.append({
+                    tb = {
                         "type": "tool_use",
                         "id": f"toolu_{uuid.uuid4().hex[:12]}",
                         "name": fc.get("name", ""),
                         "input": fc.get("args") or {}
-                    })
+                    }
+                    sig = p.get("thoughtSignature") or p.get("thought_signature")
+                    if sig:
+                        tb["thought_signature"] = sig
+                    out_blocks.append(tb)
             return {"content": out_blocks, "stop_reason": stop_reason}
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors="replace")[:250]
@@ -204,4 +211,5 @@ def json_complete(system, user, max_tokens=3000):
         return json.loads(raw[start:end + 1])
     except json.JSONDecodeError as e:
         raise LLMError(f"Model returned invalid JSON: {e}")
+
 
