@@ -13,32 +13,60 @@ const QUESTIONS = [
 ];
 const PRESET_SCENARIOS = [
   {
-    label: 'Full SOC 2 & GDPR Multi-Agent Audit (PM Orchestrator)',
+    label: '1. Full SOC 2 & GDPR Multi-Agent Audit (PM Orchestrator)',
     agent: 'pm',
     priority: 'High',
     title: 'Full SOC 2 and GDPR compliance audit for Acme Cloud',
-    description: 'Perform a complete audit and write remediation policies:\n1) AWS S3 bucket acme-prod-backups has public-read ACL and root MFA is disabled;\n2) App config contains AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE and DB_PASSWORD="admin123";\n3) Vendor AnalyticsCo processes EU user emails without a signed GDPR Art. 28 DPA.'
+    description: 'Perform a complete multi-domain audit and generate remediation policies:\n1) AWS S3 bucket acme-prod-backups has public-read ACL and root MFA is disabled;\n2) App config contains AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE and DB_PASSWORD="admin123";\n3) Vendor AnalyticsCo processes EU user emails without a signed GDPR Art. 28 DPA.'
   },
   {
-    label: 'Production Secret & API Key Leak Scan (Code Hunter)',
-    agent: 'code',
-    priority: 'Critical',
-    title: 'Scan deployment config for exposed credentials and API keys',
-    description: 'Audit this deployment configuration for hardcoded secrets:\nAWS_ACCESS_KEY_ID="AKIAIOSFODNN7EXAMPLE"\nAWS_SECRET_ACCESS_KEY="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"\nSTRIPE_LIVE_KEY="REDACTED_STRIPE_KEY_EXAMPLE"\nDATABASE_URL="postgres://admin:SuperSecret123@prod-db.internal:5432/users"'
+    label: '2. IAM Access & Root MFA Privilege Audit (IAM Auditor)',
+    agent: 'iam',
+    priority: 'High',
+    title: 'Audit AWS IAM users, root MFA, and stale admin keys',
+    description: 'Review IAM user export:\n- root-account: MFA=Disabled, LastLogin=2026-12-10\n- dev-contractor-01: Policy=AdministratorAccess, MFA=Disabled, AccessKeyAge=240 days\n- ci-deploy-bot: Policy=PowerUserAccess, UnusedSince=2026-06-01\nIdentify SOC 2 CC6.1 / CC6.2 violations and least-privilege remediation steps.'
   },
   {
-    label: 'Cloud S3 Bucket & Firewall Exposure Audit (Cloud Inspector)',
+    label: '3. Cloud S3 Bucket & Firewall Exposure Audit (Cloud Inspector)',
     agent: 'cloud',
     priority: 'High',
     title: 'Inspect AWS S3 bucket ACLs and security group ingress rules',
-    description: 'Review cloud infrastructure posture:\n- S3 bucket "acme-customer-pii-2026" has public-read ACL enabled and server-side encryption disabled.\n- Security group sg-0912a allows 0.0.0.0/0 inbound on port 22 (SSH) and port 5432 (PostgreSQL).'
+    description: 'Review cloud infrastructure posture:\n- S3 bucket "acme-customer-pii-2026" has public-read ACL enabled and server-side encryption disabled.\n- Security group sg-0912a allows 0.0.0.0/0 inbound on port 22 (SSH) and port 5432 (PostgreSQL).\n- RDS snapshot "prod-db-snap-11" is shared publicly.'
   },
   {
-    label: 'Third-Party Vendor Privacy & DPA Review (Vendor Evaluator)',
+    label: '4. Production Secret & Credential Leak Scan (Code Hunter)',
+    agent: 'code',
+    priority: 'Critical',
+    title: 'Scan deployment config for exposed credentials and API keys',
+    description: 'Audit this deployment configuration for hardcoded secrets:\nAWS_ACCESS_KEY_ID="AKIAIOSFODNN7EXAMPLE"\nAWS_SECRET_ACCESS_KEY="REDACTED_AWS_SECRET_EXAMPLE"\nPAYMENT_LIVE_KEY="REDACTED_PAYMENT_LIVE_KEY_EXAMPLE"\nDATABASE_URL="postgres://admin:SuperSecret123@prod-db.internal:5432/users"'
+  },
+  {
+    label: '5. Third-Party Vendor Privacy & DPA Review (Vendor Evaluator)',
     agent: 'vendor',
     priority: 'Medium',
     title: 'Evaluate vendor AnalyticsCo GDPR Art. 28 and SOC 2 posture',
-    description: 'Vendor AnalyticsCo ingests EU customer email addresses and behavioral telemetry. No signed Data Processing Addendum (DPA) is on file, sub-processor list is missing, and SOC 2 Type II report expired 8 months ago.'
+    description: 'Vendor AnalyticsCo ingests EU customer email addresses and behavioral telemetry. No signed Data Processing Addendum (DPA) is on file, sub-processor list is missing, data retention is indefinite, and SOC 2 Type II report expired 8 months ago.'
+  },
+  {
+    label: '6. False-Positive & Finding Verification Review (QA Reviewer)',
+    agent: 'qa',
+    priority: 'Medium',
+    title: 'Validate recent audit findings for false positives and control mapping',
+    description: 'Review these reported findings before executive sign-off:\n1) Public S3 bucket containing customer PII (confirm severity and SOC 2 CC6.1 mapping);\n2) Test fixture file tests/mock_keys.json containing dummy string "EXAMPLE_ONLY_NOT_REAL" (verify whether false positive);\n3) Root account without MFA enabled.'
+  },
+  {
+    label: '7. SOC 2 Incident Response & Key Rotation Policy (Policy Writer)',
+    agent: 'policy',
+    priority: 'Medium',
+    title: 'Draft Incident Response and Credential Rotation Policy (SOC 2 / GDPR)',
+    description: 'Write a concise, audit-ready Incident Response & Secret Rotation SOP covering:\n- Immediate revocation and rotation of exposed cloud/API keys within 1 hour;\n- Mandatory MFA enforcement across all privileged accounts;\n- 72-hour GDPR supervisory authority breach notification workflow.'
+  },
+  {
+    label: '8. Executive SOC 2 & ISO 27001 Readiness Packet (Evidence Analyst)',
+    agent: 'evidence',
+    priority: 'High',
+    title: 'Compile SOC 2 Type II and ISO 27001 audit readiness summary',
+    description: 'Consolidate current ledger tasks, open Critical/High findings, and remediation policies into an executive audit readiness briefing mapped to SOC 2 (CC6.1, CC6.6, CC7.2) and ISO 27001 (A.9, A.12, A.18).'
   }
 ];
 const state = {me: null, view: 'team', filters: {}, period: 'today', thread: 'pm', timer: null, drawerTimer: null};
@@ -345,5 +373,6 @@ function viewChat() {
 (async () => {
   try { state.me = await api('/api/me'); startApp(); } catch (_) { showLogin(); }
 })();
+
 
 
