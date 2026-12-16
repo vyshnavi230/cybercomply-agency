@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """CyberComply Boss Command Center: web server + API (standard library only).  Run: python server.py"""
 import json
 import mimetypes
@@ -244,7 +244,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "CyberComply"
 
     def log_message(self, fmt, *a):
-        if "/api/events" not in (a[0] if a else "") and "/api/agents" not in (a[0] if a else ""):
+        if "/api/events" not in (str(a[0]) if a else "") and "/api/agents" not in (str(a[0]) if a else ""):
             sys.stderr.write("%s %s\n" % (self.address_string(), fmt % a))
 
     def _user(self):
@@ -345,3 +345,4 @@ if __name__ == "__main__":
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+
