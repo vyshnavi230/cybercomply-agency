@@ -36,7 +36,7 @@ def _get_models(key):
     global _CACHED_MODELS
     if _CACHED_MODELS:
         return _CACHED_MODELS
-    preferred = ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    preferred = ["gemini-2.0-flash", "gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
     try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models?key={key}"
         with urllib.request.urlopen(url, timeout=15) as r:
@@ -204,3 +204,4 @@ def json_complete(system, user, max_tokens=3000):
         return json.loads(raw[start:end + 1])
     except json.JSONDecodeError as e:
         raise LLMError(f"Model returned invalid JSON: {e}")
+
