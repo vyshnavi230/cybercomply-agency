@@ -540,6 +540,7 @@ window.assignClientTask = async function(taskId, agentKey) {
   }
 };
 function latestForClientTask(clientTask, allTasks) {
+  if (clientTask.status === 'Completed') return clientTask;
   const prefix = `[${clientTask.id}]`;
   const linked = allTasks.filter(x => String(x.title || '').startsWith(prefix));
   if (!linked.length) return clientTask;
@@ -644,6 +645,7 @@ function viewAuditLedger() {
 (async () => {
   try { state.me = await api('/api/me'); startApp(); } catch (_) { showLogin(); }
 })();
+
 
 
 
