@@ -405,12 +405,50 @@ function setupRoleUI() {
 }
 
 /* ---- USER / CLIENT PORTAL ---- */
+const USER_SAMPLE_REQUESTS = [
+  {
+    label: '1. Q4 AWS S3 Bucket & Root MFA Security Check (High)',
+    category: 'Cloud & IAM Security',
+    priority: 'High',
+    title: 'Q4 AWS S3 Bucket & Root MFA Security Check',
+    description: 'Please audit our staging AWS environment before next week\'s customer demo:\n- S3 bucket "acme-staging-uploads-2026" has public-read ACL enabled and no default encryption.\n- IAM user "root-admin" has MFA disabled and last logged in on 2026-12-18.\n- Security group sg-044b allows 0.0.0.0/0 inbound on port 22 (SSH) and port 5432 (PostgreSQL).'
+  },
+  {
+    label: '2. Urgent Check for Exposed Keys in Deployment Config (Critical)',
+    category: 'Code / Secret Scan',
+    priority: 'Critical',
+    title: 'Urgent Check for Exposed Keys in Deployment Config',
+    description: 'A developer accidentally pasted this snippet into our internal config file. Please verify the severity and tell us what to rotate:\nAWS_ACCESS_KEY_ID="AKIAIOSFODNN7EXAMPLE"\nAWS_SECRET_ACCESS_KEY="REDACTED_AWS_SECRET_EXAMPLE"\nPAYMENT_LIVE_KEY="REDACTED_PAYMENT_LIVE_KEY_EXAMPLE"\nDATABASE_URL="postgres://admin:ProdPass123!@db.internal:5432/customers"'
+  },
+  {
+    label: '3. New SaaS Vendor Privacy & DPA Review - AnalyticsCo (Medium)',
+    category: 'GDPR / Vendor Privacy',
+    priority: 'Medium',
+    title: 'New SaaS Vendor Privacy & DPA Review (AnalyticsCo)',
+    description: 'We want to onboard AnalyticsCo to track EU customer sign-ups and email engagement.\nCurrent status:\n- No signed GDPR Article 28 Data Processing Addendum (DPA) on file.\n- Sub-processor list has not been provided.\n- Their SOC 2 Type II report expired in March 2026.\n- Data retention is set to indefinite.\nPlease advise whether we can approve onboarding or what gaps must be fixed first.'
+  },
+  {
+    label: '4. Draft Incident Response & Secret Rotation SOP (Medium)',
+    category: 'Policy Request',
+    priority: 'Medium',
+    title: 'Draft Incident Response & Secret Rotation SOP',
+    description: 'Our enterprise client requested a formal Incident Response & Key Rotation policy for SOC 2 compliance.\nPlease include:\n- 1-hour revocation SLA for leaked API/cloud credentials\n- Mandatory MFA enforcement across all admin accounts\n- 72-hour GDPR breach notification steps'
+  },
+  {
+    label: '5. Pre-Audit Readiness Review for Q1 SOC 2 Type II (High)',
+    category: 'SOC 2 Audit Check',
+    priority: 'High',
+    title: 'Pre-Audit Readiness Review for Q1 SOC 2 Type II',
+    description: 'We are preparing for our Q1 SOC 2 Type II audit with our external CPA firm.\nPlease summarize our current control gaps across IAM access reviews, cloud encryption, leaked secrets, and vendor DPAs, and provide a prioritized remediation checklist mapped to SOC 2 CC6.1, CC6.6, and CC7.2.'
+  }
+];
 function viewUserSubmit() {
   $('#view').innerHTML = `
     <div class="two">
       <form id="clientReqForm" class="card">
         <h2>Submit a Compliance Request</h2>
         <p class="muted">Send your security or compliance check request directly to the CyberComply owner. You will receive updates and the final report here.</p>
+        <label>Load Sample Request (optional)<select id="userPresetSelect"><option value="">-- Choose a sample compliance request --</option>${USER_SAMPLE_REQUESTS.map((r, i) => `<option value="${i}">${esc(r.label)}</option>`).join('')}</select></label>
         <label>Request Subject<input name="title" maxlength="140" placeholder="e.g., Check S3 bucket permissions for Q4 audit" required></label>
         <label>Category / Framework
           <select name="category">
@@ -563,6 +601,7 @@ function viewAuditLedger() {
 (async () => {
   try { state.me = await api('/api/me'); startApp(); } catch (_) { showLogin(); }
 })();
+
 
 
 
