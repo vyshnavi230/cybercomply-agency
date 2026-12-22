@@ -508,13 +508,13 @@ function viewUserRequests() {
     const d = await api('/api/tasks');
     const mine = d.tasks.filter(t => String(t.title || '').startsWith('[CLIENT REQUEST]') || String(t.description || '').includes(`(${state.me.username})`));
     $('#myReqs').innerHTML = mine.length ? `<table><tr><th>ID</th><th>Request</th><th>Status</th><th>Priority</th><th>Owner Reply / Output</th></tr>` +
-      mine.map(t => `<tr>
+      mine.map(t => { const eff = latestForClientTask(t, d.tasks); return `<tr>
         <td><b>${esc(t.id)}</b></td>
         <td>${esc(String(t.title || '').replace(/^\[CLIENT REQUEST\]\s*/i, ''))}</td>
-        <td>${pill(t.status)}</td>
+        <td>${pill(eff.status)}${eff.id !== t.id ? `<div class="muted" style="font-size:0.75rem">via ${esc(eff.id)}</div>` : ``}</td>
         <td>${esc(t.priority)}</td>
-        <td>${t.output ? md(t.output) : '<span class="muted">Pending review by Owner…</span>'}</td>
-      </tr>`).join('') + `</table>` : '<div class="empty">You have not submitted any requests yet. Click "Submit Request" to get started.</div>';
+        <td>${eff.output ? md(eff.output) : '<span class="muted">Pending review by Owner…</span>'}</td>
+      </tr>`; }).join('') + `</table>` : '<div class="empty">You have not submitted any requests yet. Click "Submit Request" to get started.</div>';
   }, 6000);
 }
 
@@ -539,6 +539,15 @@ window.assignClientTask = async function(taskId, agentKey) {
     toast(err.message || 'Could not assign task');
   }
 };
+function latestForClientTask(clientTask, allTasks) {
+  const prefix = `[${clientTask.id}]`;
+  const linked = allTasks.filter(x => String(x.title || '').startsWith(prefix));
+  if (!linked.length) return clientTask;
+  // Prefer a Completed linked task, otherwise pick the newest one (highest ID)
+  const completed = linked.filter(x => x.status === 'Completed');
+  const pool = completed.length ? completed : linked;
+  return pool.sort((a, b) => String(b.id).localeCompare(String(a.id)))[0];
+}
 function viewOwnerRequests() {
   $('#view').innerHTML = `<div class="card scroll"><h2>Client Requests Inbox</h2>
     <p class="muted">Requests submitted by User accounts. Click any row to inspect, assign to specialists, or send your reply.</p>
@@ -547,11 +556,11 @@ function viewOwnerRequests() {
     const d = await api('/api/tasks');
     const reqs = d.tasks.filter(t => String(t.title || '').startsWith('[CLIENT REQUEST]'));
     $('#ownerReqs').innerHTML = reqs.length ? `<table><tr><th>ID</th><th>Request</th><th>Priority</th><th>Status</th><th>Action</th></tr>` +
-      reqs.map(t => `<tr>
+      reqs.map(t => { const eff = latestForClientTask(t, d.tasks); return `<tr>
         <td><a href="#task=${esc(t.id)}" data-task="${esc(t.id)}">${esc(t.id)}</a></td>
         <td>${esc(String(t.title || '').replace(/^\[CLIENT REQUEST\]\s*/i, ''))}</td>
         <td>${esc(t.priority)}</td>
-        <td>${pill(t.status)}</td>
+        <td>${pill(eff.status)}${eff.id !== t.id ? `<div class="muted" style="font-size:0.75rem">via ${esc(eff.id)}</div>` : ``}</td>
         <td>
           <div class="row" style="gap:0.4rem;flex-wrap:wrap">
             <select class="btn small" onchange="if(this.value) window.assignClientTask('${esc(t.id)}', this.value)">
@@ -568,7 +577,7 @@ function viewOwnerRequests() {
             <button class="btn small primary" data-task="${esc(t.id)}">Open & Reply</button>
           </div>
         </td>
-      </tr>`).join('') + `</table>` : '<div class="empty">No client requests yet.</div>';
+      </tr>`; }).join('') + `</table>` : '<div class="empty">No client requests yet.</div>';
   }, 6000);
 }
 
@@ -625,7 +634,7 @@ function viewAuditLedger() {
         <td>${esc(t.title)}</td>
         <td>${esc(t.agent_name)}</td>
         <td>${esc(t.priority)}</td>
-        <td>${pill(t.status)}</td>
+        <td>${pill(eff.status)}${eff.id !== t.id ? `<div class="muted" style="font-size:0.75rem">via ${esc(eff.id)}</div>` : ``}</td>
         <td>${esc(fmt(t.completed_at))}</td>
       </tr>`).join('') + `</table>` : '<div class="empty">No tasks in ledger yet.</div>';
   }, 12000);
@@ -635,6 +644,8 @@ function viewAuditLedger() {
 (async () => {
   try { state.me = await api('/api/me'); startApp(); } catch (_) { showLogin(); }
 })();
+
+
 
 
 
