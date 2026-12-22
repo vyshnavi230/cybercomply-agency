@@ -608,20 +608,52 @@ function viewAuditOverview() {
   }, 15000);
 }
 
+function getAuditNotes() {
+  try { return JSON.parse(localStorage.getItem('cc_audit_notes') || '{}'); } catch { return {}; }
+}
+function saveAuditNote(fid, decision, note) {
+  const all = getAuditNotes();
+  all[fid] = { decision, note, ts: new Date().toISOString().slice(0, 16).replace('T', ' ') };
+  localStorage.setItem('cc_audit_notes', JSON.stringify(all));
+}
 function viewAuditFindings() {
-  $('#view').innerHTML = `<div class="card scroll"><h2>Verified Findings & Controls (Read-Only)</h2><div id="afTable"></div></div>`;
+  $('#view').innerHTML = `<div class="card scroll"><h2>Verified Findings & Controls</h2><p class="muted" style="margin-bottom:.75rem">Raw findings and evidence remain read-only. Use Auditor Review to record sign-off decisions and notes.</p><div id="afTable"></div></div>`;
   live(async () => {
     const fd = await api('/api/findings');
-    $('#afTable').innerHTML = fd.findings.length ? `<table><tr><th>ID</th><th>Severity</th><th>Control</th><th>Finding & Fix</th><th>Agent</th><th>QA</th><th>Status</th></tr>` +
-      fd.findings.map(f => `<tr>
-        <td><b>${esc(f.id)}</b></td>
-        <td class="sev-${esc(f.severity)}">${esc(f.severity)}</td>
-        <td>${esc(f.control)}</td>
-        <td>${esc(f.description)}<div class="muted">Fix: ${esc(f.recommendation)}</div></td>
-        <td>${esc(f.agent_name)}</td>
-        <td>${esc(f.qa_status)}</td>
-        <td>${esc(f.status)}</td>
-      </tr>`).join('') + `</table>` : '<div class="empty">No findings logged yet.</div>';
+    const notes = getAuditNotes();
+    $('#afTable').innerHTML = fd.findings.length ? `<table><tr><th>ID</th><th>Severity</th><th>Control</th><th>Finding & Fix</th><th>Agent</th><th>QA</th><th>Status</th><th>Auditor Review</th></tr>` +
+      fd.findings.map(f => {
+        const n = notes[f.id] || {};
+        return `<tr>
+          <td><b>${esc(f.id)}</b></td>
+          <td class="sev-${esc(f.severity)}">${esc(f.severity)}</td>
+          <td>${esc(f.control)}</td>
+          <td>${esc(f.description)}<div class="muted">Fix: ${esc(f.recommendation)}</div></td>
+          <td>${esc(f.agent_name)}</td>
+          <td>${esc(f.qa_status)}</td>
+          <td>${esc(f.status)}</td>
+          <td style="min-width:190px">
+            <select data-an-dec="${esc(f.id)}" style="margin-bottom:4px;width:100%">
+              <option value="">Pending review…</option>
+              <option value="Verified" ${n.decision === 'Verified' ? 'selected' : ''}>Verified</option>
+              <option value="Flagged" ${n.decision === 'Flagged' ? 'selected' : ''}>Flagged</option>
+            </select>
+            <input data-an-txt="${esc(f.id)}" value="${esc(n.note || '')}" placeholder="Add auditor note…" style="width:100%;margin-bottom:4px"/>
+            <button class="btn small" data-an-save="${esc(f.id)}">Save</button>
+            ${n.ts ? `<div class="muted" style="font-size:.72rem;margin-top:2px">${esc(n.decision || 'Note')} · ${esc(n.ts)}</div>` : ''}
+          </td>
+        </tr>`;
+      }).join('') + `</table>` : '<div class="empty">No findings logged yet.</div>';
+    $('#afTable').querySelectorAll('[data-an-save]').forEach(btn => {
+      btn.onclick = () => {
+        const fid = btn.dataset.anSave;
+        const dec = $(`[data-an-dec="${fid}"]`).value;
+        const txt = $(`[data-an-txt="${fid}"]`).value.trim();
+        saveAuditNote(fid, dec, txt);
+        toast(`Saved review for ${fid}`);
+        viewAuditFindings();
+      };
+    });
   }, 12000);
 }
 
@@ -645,6 +677,7 @@ function viewAuditLedger() {
 (async () => {
   try { state.me = await api('/api/me'); startApp(); } catch (_) { showLogin(); }
 })();
+
 
 
 
