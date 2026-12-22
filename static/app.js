@@ -667,7 +667,7 @@ function viewAuditLedger() {
         <td>${esc(t.title)}</td>
         <td>${esc(t.agent_name)}</td>
         <td>${esc(t.priority)}</td>
-        <td>${pill(eff.status)}${eff.id !== t.id ? `<div class="muted" style="font-size:0.75rem">via ${esc(eff.id)}</div>` : ``}</td>
+        <td>${pill(t.status)}</td>
         <td>${esc(fmt(t.completed_at))}</td>
       </tr>`).join('') + `</table>` : '<div class="empty">No tasks in ledger yet.</div>';
   }, 12000);
@@ -677,6 +677,7 @@ function viewAuditLedger() {
 (async () => {
   try { state.me = await api('/api/me'); startApp(); } catch (_) { showLogin(); }
 })();
+
 
 
 
