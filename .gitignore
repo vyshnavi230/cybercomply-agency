@@ -1,4 +1,12 @@
-.env
-data/*.db*
+﻿.env
 __pycache__/
 *.pyc
+*.pyo
+.venv/
+venv/
+*.db
+*.sqlite3
+.DS_Store
+Thumbs.db
+.pytest_cache/
+.ipynb_checkpoints/
