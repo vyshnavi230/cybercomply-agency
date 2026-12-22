@@ -519,6 +519,26 @@ function viewUserRequests() {
 }
 
 /* ---- OWNER: CLIENT REQUESTS INBOX ---- */
+window.assignClientTask = async function(taskId, agentKey) {
+  try {
+    const d = await api('/api/tasks');
+    const src = d.tasks.find(t => t.id === taskId);
+    if (!src) return toast('Task not found');
+    const created = await api('/api/tasks', {
+      method: 'POST',
+      body: {
+        title: src.title.replace(/^\[CLIENT REQUEST\]\s*/i, `[${taskId}] `),
+        description: src.description,
+        agent: agentKey,
+        priority: src.priority || 'Medium'
+      }
+    });
+    toast(`Assigned ${created.id} to ${agentKey.toUpperCase()}`);
+    if (state.view === 'requests') viewOwnerRequests();
+  } catch (err) {
+    toast(err.message || 'Could not assign task');
+  }
+};
 function viewOwnerRequests() {
   $('#view').innerHTML = `<div class="card scroll"><h2>Client Requests Inbox</h2>
     <p class="muted">Requests submitted by User accounts. Click any row to inspect, assign to specialists, or send your reply.</p>
@@ -532,7 +552,22 @@ function viewOwnerRequests() {
         <td>${esc(String(t.title || '').replace(/^\[CLIENT REQUEST\]\s*/i, ''))}</td>
         <td>${esc(t.priority)}</td>
         <td>${pill(t.status)}</td>
-        <td><button class="btn small primary" data-task="${esc(t.id)}">Open & Reply</button></td>
+        <td>
+          <div class="row" style="gap:0.4rem;flex-wrap:wrap">
+            <select class="btn small" onchange="if(this.value) window.assignClientTask('${esc(t.id)}', this.value)">
+              <option value="">Assign agent…</option>
+              <option value="pm">PM Orchestrator</option>
+              <option value="iam">IAM Auditor</option>
+              <option value="cloud">Cloud Inspector</option>
+              <option value="code">Code Hunter</option>
+              <option value="vendor">Vendor Evaluator</option>
+              <option value="qa">QA Reviewer</option>
+              <option value="policy">Policy Writer</option>
+              <option value="evidence">Evidence Analyst</option>
+            </select>
+            <button class="btn small primary" data-task="${esc(t.id)}">Open & Reply</button>
+          </div>
+        </td>
       </tr>`).join('') + `</table>` : '<div class="empty">No client requests yet.</div>';
   }, 6000);
 }
@@ -600,6 +635,7 @@ function viewAuditLedger() {
 (async () => {
   try { state.me = await api('/api/me'); startApp(); } catch (_) { showLogin(); }
 })();
+
 
 
 
