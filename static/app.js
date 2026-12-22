@@ -122,8 +122,15 @@ async function startApp() {
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#who').innerHTML = `${esc(state.me.display)}<br><span class="muted">${esc(state.me.role)} access</span>`;
   AGENTS = (await api('/api/agents')).agents;
+  setupRoleUI();
   go(state.view);
-  refreshTop(); clearInterval(state.topTimer); state.topTimer = setInterval(refreshTop, 6000);
+  if (state.me.role === 'owner') {
+    refreshTop(); clearInterval(state.topTimer); state.topTimer = setInterval(refreshTop, 6000);
+  } else {
+    $('#counters').innerHTML = '';
+    $('#sheetState').className = 'pill ok';
+    $('#sheetState').textContent = state.me.role === 'auditor' ? 'Read-Only Auditor Mode' : 'Client Request Portal';
+  }
   openFromHash();
 }
 async function refreshTop() {
@@ -144,7 +151,7 @@ $('#nav').onclick = e => { const b = e.target.closest('button[data-view]'); if (
 function go(view) {
   state.view = view; clearInterval(state.timer);
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
-  ({team: viewTeam, assign: viewAssign, board: viewBoard, reports: viewReports, chat: viewChat})[view]();
+  ({team: viewTeam, assign: viewAssign, board: viewBoard, requests: viewOwnerRequests, reports: viewReports, chat: viewChat, user_submit: viewUserSubmit, user_requests: viewUserRequests, audit_overview: viewAuditOverview, audit_findings: viewAuditFindings, audit_ledger: viewAuditLedger})[view]();
 }
 $('#view').addEventListener('click', e => {
   const t = e.target.closest('[data-task]'); if (t) { e.preventDefault(); e.stopPropagation(); return openTask(t.dataset.task); }
@@ -369,10 +376,194 @@ function viewChat() {
   document.querySelectorAll('[data-q]').forEach(b => b.onclick = () => send(QUESTIONS[b.dataset.q]));
 }
 
+
+/* ---------------- ROLE-BASED DASHBOARDS ---------------- */
+function setupRoleUI() {
+  const role = (state.me.role || '').toLowerCase();
+  const nav = $('#nav');
+  if (role === 'owner') {
+    nav.innerHTML = `
+      <button data-view="team" class="active">Employees</button>
+      <button data-view="assign">Assign task</button>
+      <button data-view="board">Task board</button>
+      <button data-view="requests">Client requests</button>
+      <button data-view="reports">Reports</button>
+      <button data-view="chat">Chat</button>`;
+    state.view = 'team';
+  } else if (role === 'auditor') {
+    nav.innerHTML = `
+      <button data-view="audit_overview" class="active">Audit Overview</button>
+      <button data-view="audit_findings">Findings & Controls</button>
+      <button data-view="audit_ledger">Evidence Ledger</button>`;
+    state.view = 'audit_overview';
+  } else {
+    nav.innerHTML = `
+      <button data-view="user_submit" class="active">Submit Request</button>
+      <button data-view="user_requests">My Requests</button>`;
+    state.view = 'user_submit';
+  }
+}
+
+/* ---- USER / CLIENT PORTAL ---- */
+function viewUserSubmit() {
+  $('#view').innerHTML = `
+    <div class="two">
+      <form id="clientReqForm" class="card">
+        <h2>Submit a Compliance Request</h2>
+        <p class="muted">Send your security or compliance check request directly to the CyberComply owner. You will receive updates and the final report here.</p>
+        <label>Request Subject<input name="title" maxlength="140" placeholder="e.g., Check S3 bucket permissions for Q4 audit" required></label>
+        <label>Category / Framework
+          <select name="category">
+            <option>SOC 2 Audit Check</option>
+            <option>ISO 27001 Review</option>
+            <option>GDPR / Vendor Privacy</option>
+            <option>Cloud & IAM Security</option>
+            <option>Code / Secret Scan</option>
+            <option>Policy Request</option>
+          </select>
+        </label>
+        <label>Priority
+          <select name="priority">${PRIORITIES.map(p => `<option ${p === 'Medium' ? 'selected' : ''}>${p}</option>`).join('')}</select>
+        </label>
+        <label>Details & Evidence<textarea name="description" placeholder="Describe what you need CyberComply to check, or attach a config file below..." required></textarea></label>
+        <label>Attach File (optional)<input type="file" id="clientFile" accept=".json,.yaml,.yml,.env,.tf,.txt,.md,.csv,.log,.xml"></label>
+        <p id="clientFormErr" class="error"></p>
+        <button class="btn primary" type="submit">Send Request to CyberComply</button>
+      </form>
+      <div class="card">
+        <h3>How It Works</h3>
+        <ol style="padding-left:1.2rem;line-height:1.7" class="muted">
+          <li>You submit your request with any relevant logs, configs, or questions.</li>
+          <li>The <b>Owner</b> receives it in CyberComply and assigns it to our 8-agent team.</li>
+          <li>Once completed and verified by QA, the <b>Owner</b> sends you the final reply.</li>
+        </ol>
+      </div>
+    </div>`;
+  $('#clientFile').onchange = async e => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const text = (await file.text()).slice(0, 12000);
+    const desc = $('#clientReqForm').description;
+    desc.value = (desc.value ? desc.value.trim() + '\n\n' : '') + `--- Attached File: ${file.name} ---\n${text}`;
+    toast(`Attached ${file.name}`);
+  };
+  $('#clientReqForm').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const payload = {
+      title: `[CLIENT REQUEST] ${f.get('title')}`,
+      description: `Submitted by: ${state.me.display} (${state.me.username})\nCategory: ${f.get('category')}\n\n${f.get('description')}`,
+      agent: 'pm',
+      priority: f.get('priority') || 'Medium'
+    };
+    try {
+      const t = await api('/api/tasks', {method: 'POST', body: payload});
+      toast(`Request ${t.id} sent to CyberComply!`);
+      e.target.reset();
+      go('user_requests');
+    } catch (err) { $('#clientFormErr').textContent = err.message; }
+  };
+}
+
+function viewUserRequests() {
+  $('#view').innerHTML = `<div class="card scroll"><h2>My Requests & Replies</h2><div id="myReqs"></div></div>`;
+  live(async () => {
+    const d = await api('/api/tasks');
+    const mine = d.tasks.filter(t => String(t.title || '').startsWith('[CLIENT REQUEST]') || String(t.description || '').includes(`(${state.me.username})`));
+    $('#myReqs').innerHTML = mine.length ? `<table><tr><th>ID</th><th>Request</th><th>Status</th><th>Priority</th><th>Owner Reply / Output</th></tr>` +
+      mine.map(t => `<tr>
+        <td><b>${esc(t.id)}</b></td>
+        <td>${esc(String(t.title || '').replace(/^\[CLIENT REQUEST\]\s*/i, ''))}</td>
+        <td>${pill(t.status)}</td>
+        <td>${esc(t.priority)}</td>
+        <td>${t.output ? md(t.output) : '<span class="muted">Pending review by Owner…</span>'}</td>
+      </tr>`).join('') + `</table>` : '<div class="empty">You have not submitted any requests yet. Click "Submit Request" to get started.</div>';
+  }, 6000);
+}
+
+/* ---- OWNER: CLIENT REQUESTS INBOX ---- */
+function viewOwnerRequests() {
+  $('#view').innerHTML = `<div class="card scroll"><h2>Client Requests Inbox</h2>
+    <p class="muted">Requests submitted by User accounts. Click any row to inspect, assign to specialists, or send your reply.</p>
+    <div id="ownerReqs"></div></div>`;
+  live(async () => {
+    const d = await api('/api/tasks');
+    const reqs = d.tasks.filter(t => String(t.title || '').startsWith('[CLIENT REQUEST]'));
+    $('#ownerReqs').innerHTML = reqs.length ? `<table><tr><th>ID</th><th>Request</th><th>Priority</th><th>Status</th><th>Action</th></tr>` +
+      reqs.map(t => `<tr>
+        <td><a href="#task=${esc(t.id)}" data-task="${esc(t.id)}">${esc(t.id)}</a></td>
+        <td>${esc(String(t.title || '').replace(/^\[CLIENT REQUEST\]\s*/i, ''))}</td>
+        <td>${esc(t.priority)}</td>
+        <td>${pill(t.status)}</td>
+        <td><button class="btn small primary" data-task="${esc(t.id)}">Open & Reply</button></td>
+      </tr>`).join('') + `</table>` : '<div class="empty">No client requests yet.</div>';
+  }, 6000);
+}
+
+/* ---- AUDITOR: READ-ONLY PORTAL ---- */
+function viewAuditOverview() {
+  $('#view').innerHTML = `<div class="row between"><h2>Auditor Overview</h2><div class="row no-print">
+    <a class="btn small" href="/api/export/tasks.csv">Tasks CSV</a>
+    <a class="btn small" href="/api/export/findings.csv">Findings CSV</a>
+    <button class="btn small" onclick="window.print()">Print / Save PDF</button></div></div>
+    <div id="auditStats" class="stats" style="margin:1rem 0"></div>
+    <div class="charts">
+      <div class="card"><h3>Tasks by status</h3><div class="chart-box"><canvas id="acStatus"></canvas></div></div>
+      <div class="card"><h3>Open findings by severity</h3><div class="chart-box"><canvas id="acSev"></canvas></div></div>
+    </div>`;
+  live(async () => {
+    const r = await api('/api/reports/agency?period=week');
+    const ob = r.open_findings_by_severity;
+    $('#auditStats').innerHTML = [
+      ['Audit readiness', r.readiness + '%'],
+      ['Tasks completed', r.tasks_completed],
+      ['Open critical findings', ob.CRITICAL],
+      ['Open medium findings', ob.MEDIUM],
+      ['Open low findings', ob.LOW]
+    ].map(([k, v]) => `<div class="card"><div class="stat">${esc(v)}</div><div class="label">${esc(k)}</div></div>`).join('');
+    chart('acStatus', 'doughnut', STATUSES, [{data: STATUSES.map(s => r.current[s]), backgroundColor: ['#475569', '#38bdf8', '#f87171', '#34d399'], borderWidth: 0}]);
+    chart('acSev', 'doughnut', ['Critical', 'Medium', 'Low'], [{data: [ob.CRITICAL, ob.MEDIUM, ob.LOW], backgroundColor: ['#f87171', '#fbbf24', '#34d399'], borderWidth: 0}]);
+  }, 15000);
+}
+
+function viewAuditFindings() {
+  $('#view').innerHTML = `<div class="card scroll"><h2>Verified Findings & Controls (Read-Only)</h2><div id="afTable"></div></div>`;
+  live(async () => {
+    const fd = await api('/api/findings');
+    $('#afTable').innerHTML = fd.findings.length ? `<table><tr><th>ID</th><th>Severity</th><th>Control</th><th>Finding & Fix</th><th>Agent</th><th>QA</th><th>Status</th></tr>` +
+      fd.findings.map(f => `<tr>
+        <td><b>${esc(f.id)}</b></td>
+        <td class="sev-${esc(f.severity)}">${esc(f.severity)}</td>
+        <td>${esc(f.control)}</td>
+        <td>${esc(f.description)}<div class="muted">Fix: ${esc(f.recommendation)}</div></td>
+        <td>${esc(f.agent_name)}</td>
+        <td>${esc(f.qa_status)}</td>
+        <td>${esc(f.status)}</td>
+      </tr>`).join('') + `</table>` : '<div class="empty">No findings logged yet.</div>';
+  }, 12000);
+}
+
+function viewAuditLedger() {
+  $('#view').innerHTML = `<div class="card scroll"><h2>Evidence & Task Ledger (Read-Only)</h2><div id="alTable"></div></div>`;
+  live(async () => {
+    const d = await api('/api/tasks');
+    $('#alTable').innerHTML = d.tasks.length ? `<table><tr><th>ID</th><th>Title</th><th>Assigned To</th><th>Priority</th><th>Status</th><th>Completed</th></tr>` +
+      d.tasks.map(t => `<tr>
+        <td><a href="#task=${esc(t.id)}" data-task="${esc(t.id)}">${esc(t.id)}</a></td>
+        <td>${esc(t.title)}</td>
+        <td>${esc(t.agent_name)}</td>
+        <td>${esc(t.priority)}</td>
+        <td>${pill(t.status)}</td>
+        <td>${esc(fmt(t.completed_at))}</td>
+      </tr>`).join('') + `</table>` : '<div class="empty">No tasks in ledger yet.</div>';
+  }, 12000);
+}
+
 /* ---------------- boot ---------------- */
 (async () => {
   try { state.me = await api('/api/me'); startApp(); } catch (_) { showLogin(); }
 })();
+
 
 
 
