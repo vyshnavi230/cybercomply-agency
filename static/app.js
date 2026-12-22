@@ -448,8 +448,7 @@ function viewUserSubmit() {
       <form id="clientReqForm" class="card">
         <h2>Submit a Compliance Request</h2>
         <p class="muted">Send your security or compliance check request directly to the CyberComply owner. You will receive updates and the final report here.</p>
-        <label>Load Sample Request (optional)<select id="userPresetSelect"><option value="">-- Choose a sample compliance request --</option>${USER_SAMPLE_REQUESTS.map((r, i) => `<option value="${i}">${esc(r.label)}</option>`).join('')}</select></label>
-        <label>Request Subject<input name="title" maxlength="140" placeholder="e.g., Check S3 bucket permissions for Q4 audit" required></label>
+        <label>Request Subject<input name="title" id="userSubjectInput" list="userSampleList" maxlength="140" placeholder="Type your request or pick from dropdown..." autocomplete="off" required><datalist id="userSampleList">${USER_SAMPLE_REQUESTS.map(r => `<option value="${esc(r.title)}">${esc(r.category)} · ${esc(r.priority)}</option>`).join('')}</datalist></label>
         <label>Category / Framework
           <select name="category">
             <option>SOC 2 Audit Check</option>
@@ -601,6 +600,7 @@ function viewAuditLedger() {
 (async () => {
   try { state.me = await api('/api/me'); startApp(); } catch (_) { showLogin(); }
 })();
+
 
 
 
